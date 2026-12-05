@@ -424,7 +424,9 @@ try{
       - viewport.getBoundingClientRect().top - 70;
     await nosyHarness.frame();
   `);
-  for (const [mode, width, height] of [['timeGridWeek', 350, 325], ['timeGridDay', 300, 260]]) {
+  // System fonts wrap the narrow toolbar differently across platforms. Leave room for it
+  // while retaining a short pane and the same minimum usable grid/scrolling assertions.
+  for (const [mode, width, height] of [['timeGridWeek', 350, 325], ['timeGridDay', 300, 310]]) {
     await command(`nosyHarness.host.style.width='${width}px';nosyHarness.host.style.height='${height}px';await nosyHarness.mode('${mode}');await nosyHarness.frame();`);
     const geometry = await evaluate(`(() => {
       const viewport=document.querySelector('${scroller}');
