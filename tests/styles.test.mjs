@@ -35,3 +35,19 @@ test('every catalog variable is consumed; public defaults never shadow body inhe
   assert.ok(!/--nosy-calendar-[\w-]+\s*:/.test(css),'public variables must only be inherited');
   for (const [group]of groups) assert.ok(css.includes(`body.theme-dark.css-settings-manager.${prefix}${group}-custom`));
 });
+
+test('focused-note controls follow Highlights enablement, independent themed colors and native reset', () => {
+  const host = styleSettingsHost();
+  try {
+    const defaults = host.apply({});
+    assert.ok(defaults.classes.includes('nosy-calendar-focused-note-enabled'));
+    assert.ok(!host.apply({'nosy-calendar@@nosy-calendar-focused-note-enabled': false}).classes.includes('nosy-calendar-focused-note-enabled'));
+    const custom = host.apply({'nosy-calendar@@nosy-calendar-focused-note-width': 4,
+      'nosy-calendar@@nosy-calendar-highlights-colors': 'nosy-calendar-highlights-custom',
+      'nosy-calendar@@nosy-calendar-focused-note@@light': '#123456', 'nosy-calendar@@nosy-calendar-focused-note@@dark': '#abcdef'});
+    assert.match(custom.css, /--nosy-calendar-focused-note-width: 4px/);
+    assert.match(custom.css, /body.theme-light.css-settings-manager.*--nosy-calendar-focused-note: #123456/);
+    assert.match(custom.css, /body.theme-dark.css-settings-manager.*--nosy-calendar-focused-note: #abcdef/);
+    assert.ok(host.apply({}).classes.includes('nosy-calendar-focused-note-enabled'));
+  } finally { host.close(); }
+});

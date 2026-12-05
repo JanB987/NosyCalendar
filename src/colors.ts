@@ -2,6 +2,7 @@ import { BooleanValue, DateValue, LinkValue, ListValue, NullValue, NumberValue, 
   type App, type BasesEntry, type BasesPropertyId } from 'obsidian';
 import { isPropertyId } from './roles';
 import { isRecord, isUnknownArray } from './unknown';
+import { ColorComparison, rememberLinkLiteral } from './color-comparison';
 
 export const COLORS_KEY = 'eventColorRules';
 export type Literal = { type: 'text' | 'date'; value: string } | { type: 'link'; value: string; sourcePath?: string }
@@ -47,6 +48,7 @@ export function nativeLiteral(app: App, literal: Literal): Value {
     case 'link': {
       const link = LinkValue.parseFromString(app, literal.value, literal.sourcePath ?? '');
       if (!link) throw new Error('Enter an internal link in [[note]] syntax.');
+      rememberLinkLiteral(link, app, literal.sourcePath ?? '');
       return link;
     }
   }
@@ -91,22 +93,15 @@ export function cloneLiteral(literal: Literal): Literal {
 }
 
 export function matchesColor(value: Value | null, operand: Value, operator: ColorRule['operator']): boolean {
-  value ??= NullValue.value;
-  if (operator === '=') return Value.equals(value, operand);
-  // Do not use ListValue.includes: its documented loose equality can coerce native types.
-  if (value instanceof ListValue) {
-    for (let i = 0; i < value.length(); i++) if (Value.equals(value.get(i), operand)) return true;
-    return false;
-  }
-  return value instanceof StringValue && !(value instanceof LinkValue) && operand instanceof StringValue
-    && !(operand instanceof LinkValue) && value.toString().includes(operand.toString());
+  return new ColorComparison().matches(value, operand, operator);
 }
 
 export function compileColors(rules: ColorRule[], app: App): (entry: BasesEntry) => string | undefined {
+  const comparison = new ColorComparison(app);
   const compiled = rules.map(rule => ({ ...rule, value: nativeLiteral(app, rule.operand!) }));
   return entry => {
     for (const rule of compiled) {
-      try { if (matchesColor(entry.getValue(rule.property!), rule.value, rule.operator)) return rule.color; }
+      try { if (comparison.matches(entry.getValue(rule.property!), rule.value, rule.operator, entry.file.path)) return rule.color; }
       catch { /* An unavailable/error-valued property cannot match; keep evaluating other rules. */ }
     }
     return undefined;
@@ -132,12 +127,25 @@ export function valueLiteral(value: Value, sourcePath = ''): Literal | null {
 }
 
 export function valueSuggestions(app: App, entries: BasesEntry[], property: BasesPropertyId): Literal[] {
+  const comparison = new ColorComparison(app);
   const seen = new Set<string>(), suggestions: Literal[] = [];
   const add = (value: Value, path: string) => {
-    const literal = valueLiteral(value, path);
+    let literal = valueLiteral(value, path);
     if (!literal || !validLiteral(literal)) return;
-    try { if (!Value.equals(value, nativeLiteral(app, literal))) return; } catch { return; }
-    const key = JSON.stringify(literal);
+    let key: string;
+    try {
+      if (!comparison.equal(value, nativeLiteral(app, literal), path)) {
+        // A formula can return a link originating elsewhere. Offer a proved full target if the row's
+        // source context cannot reproduce it; never guess or read LinkValue's private sourcePath.
+        if (!(value instanceof LinkValue)) return;
+        const target = comparison.target(value, path); if (!target) return;
+        const serialized = value.toString(), alias = serialized.lastIndexOf('|');
+        const display = alias < 0 ? '' : serialized.slice(alias, -2);
+        literal = { type: 'link', value: `[[${target.path}${target.subpath}${display}]]`, sourcePath: '' };
+        if (!comparison.equal(value, nativeLiteral(app, literal), path)) return;
+      }
+      key = value instanceof LinkValue ? 'link:' + JSON.stringify(comparison.target(value, path)) : JSON.stringify(literal);
+    } catch { return; }
     if (!seen.has(key)) { seen.add(key); suggestions.push(literal); }
   };
   for (const entry of entries) {
@@ -184,6 +192,7 @@ export function ruleFeedback(app: App, entries: BasesEntry[], rule: ColorRule): 
   if (!rule.property) return 'Choose a property to see source types and matching notes.';
   const kinds = new Set<string>(), members = new Set<string>();
   let matches = 0;
+  const comparison = new ColorComparison(app);
   let operand: Value | null = null;
   try { if (rule.operand && validLiteral(rule.operand)) operand = nativeLiteral(app, rule.operand); } catch { /* Validation explains invalid literals. */ }
   const kind = (value: Value) => value instanceof ListValue ? 'list' : valueLiteral(value)?.type ?? 'unsupported';
@@ -192,12 +201,13 @@ export function ruleFeedback(app: App, entries: BasesEntry[], rule: ColorRule): 
       const value = entry.getValue(rule.property) ?? NullValue.value;
       if (!(value instanceof NullValue)) kinds.add(kind(value));
       if (value instanceof ListValue) for (let i = 0; i < value.length(); i++) members.add(kind(value.get(i)));
-      if (operand && matchesColor(value, operand, rule.operator)) matches++;
+      if (operand && comparison.matches(value, operand, rule.operator, entry.file.path)) matches++;
     } catch { /* Unavailable values do not match. */ }
   }
   const count = operand ? `${matches} of ${entries.length} source notes match this rule before rule ordering. ` : '';
   let details = kinds.size ? `Source types: ${[...kinds].join(', ')}. ` : 'No populated source values in current results. ';
   if (members.size) details += `List member types: ${[...members].join(', ')}. `;
+  if (kinds.has('link')) details += 'For a single link, use = to compare its target. Contains is unavailable for scalar links. ';
   if (kinds.has('list') && rule.operator === '=' && rule.operand?.type !== 'list') details += 'Equality compares the entire list. Choose contains to match one member. ';
   if (kinds.has('list') && rule.operator === 'contains') {
     details += 'List contains matches a whole typed member, not part of its text. ';

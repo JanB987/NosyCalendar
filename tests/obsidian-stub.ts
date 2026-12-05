@@ -1,8 +1,11 @@
 // Public-value contract double only. These tests do not run Obsidian.
 import { parseDate } from '../src/dates';
+export { default as moment } from 'moment';
+export const normalizePath = (path: string): string => path.replace(/\\/g, '/').replace(/\/{2,}/g, '/').replace(/^\/|\/$/g, '');
 export const noticeMessages: string[] = [];
 export class Notice { constructor(message: string) { noticeMessages.push(message); } }
-export const Keymap = { isModEvent: () => false };
+export const Platform = { isMobile: false };
+export const Keymap = { isModEvent: (event?: MouseEvent | KeyboardEvent) => event?.ctrlKey || event?.metaKey ? 'tab' : false };
 export class Modal {
   contentEl: HTMLElement;
   titleEl: HTMLElement;
@@ -26,6 +29,7 @@ export class FuzzySuggestModal<T> extends Modal {
   onChooseItem(_item: T): void {}
 }
 export class TFile { path = ''; extension = 'md'; basename = ''; }
+export class MarkdownView { file: TFile | null = null; containerEl!: HTMLElement; }
 export class BasesView {
   app: any;
   data: any;
@@ -33,15 +37,31 @@ export class BasesView {
   private cleanup: Array<() => void> = [];
   constructor(controller: { app: unknown }) { this.app = controller.app; }
   register(callback: () => void): void { this.cleanup.push(callback); }
+  registerDomEvent<K extends keyof HTMLElementEventMap>(element: HTMLElement, type: K, callback: (event: HTMLElementEventMap[K]) => void): void {
+    element.addEventListener(type, callback);
+    this.register(() => element.removeEventListener(type, callback));
+  }
   unload(): void { for (const callback of this.cleanup.splice(0).reverse()) callback(); }
 }
 export class Value {
   static equals(a: Value | null, b: Value | null): boolean {
     if (a == null || b == null) return a === b;
     if (a.constructor !== b.constructor) return false;
+    if (a instanceof LinkValue && b instanceof LinkValue) return a.strictEquals(b);
     if (a instanceof DateValue && b instanceof DateValue) return a.equals(b);
     if (a instanceof ListValue && b instanceof ListValue) return a.length() === b.length() && a.items.every((v, i) => Value.equals(v, b.get(i)));
     return a.toString() === b.toString();
+  }
+  static looseEquals(a: Value | null, b: Value | null): boolean {
+    if (Value.equals(a,b)) return true;
+    if (a instanceof LinkValue && b instanceof LinkValue) return a.targetEquals(b);
+    // Models the dangerous native link/string coercion too: production must never use it for mixed types.
+    if (a instanceof LinkValue && b instanceof StringValue) {
+      const parsed = LinkValue.parseFromString(a.app,b.toString(),'');
+      return parsed ? a.targetEquals(parsed) : false;
+    }
+    if (b instanceof LinkValue && a instanceof StringValue) return Value.looseEquals(b,a);
+    return false;
   }
   toString(): string { return ''; }
   isTruthy(): boolean { return Boolean(this.toString()); }
@@ -64,9 +84,27 @@ export class BooleanValue extends Value {
   isTruthy(): boolean { return this.value; }
 }
 export class LinkValue extends StringValue {
-  static parseFromString(_app: unknown, input: string, _path: string): LinkValue | null {
-    return /^\[\[[^\[\]]+\]\]$/.test(input) ? new LinkValue(input.replace(/\|[^\]]*/, '')) : null;
+  constructor(public app: any, public linktext: string, public sourcePath: string, public display: string | null) { super(linktext); }
+  toString(): string { return `[[${this.linktext}${this.display === null ? '' : '|'+this.display}]]`; }
+  strictEquals(other: LinkValue): boolean { return this.linktext === other.linktext && this.sourcePath === other.sourcePath && this.display === other.display; }
+  targetEquals(other: LinkValue): boolean {
+    const resolve = (link: LinkValue) => {
+      const {path,subpath}=parseLinktext(link.linktext);
+      const file=link.app?.metadataCache?.getFirstLinkpathDest?.(path,link.sourcePath);
+      return file ? file.path+subpath.toLowerCase() : null;
+    };
+    const a=resolve(this),b=resolve(other);
+    // Native LinkValue falls back to raw link text if either side is unresolved.
+    return a!==null && b!==null ? a===b : this.linktext===other.linktext;
   }
+  static parseFromString(app: unknown, input: string, sourcePath: string): LinkValue | null {
+    if (!/^\[\[[^\[\]]+\]\]$/.test(input)) return null;
+    const inner=input.slice(2,-2),separator=inner.lastIndexOf('|');
+    return new LinkValue(app,separator<0?inner:inner.slice(0,separator),sourcePath,separator<0?null:inner.slice(separator+1));
+  }
+}
+export function parseLinktext(linktext: string): {path:string;subpath:string} {
+  const index=linktext.indexOf('#');return {path:index<0?linktext:linktext.slice(0,index),subpath:index<0?'':linktext.slice(index)};
 }
 export class ListValue extends Value {
   constructor(public items: Value[]) { super(); }

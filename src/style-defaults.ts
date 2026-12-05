@@ -48,6 +48,7 @@ export const geometryDefaults: Record<string, string> = {
   "--nosy-calendar-all-day-size": "11px",
   "--nosy-calendar-all-day-weight": "500",
   "--nosy-calendar-axis-width": "60px",
+  "--nosy-calendar-focused-note-width": "2px",
   "--nosy-calendar-now-width": "2px",
   "--nosy-calendar-hover-width": "1px",
   "--nosy-calendar-focus-width": "2px",

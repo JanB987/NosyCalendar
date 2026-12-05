@@ -1,7 +1,7 @@
 {
   "id": "nosy-calendar",
   "name": "NosyCalendar",
-  "version": "0.7.1",
+  "version": "0.8.1",
   "minAppVersion": "1.10.0",
   "description": "Display calendar views for Bases with roles, conditional colors, ISO weeks and rescheduling.",
   "author": "Dr. Jan Bergholz",

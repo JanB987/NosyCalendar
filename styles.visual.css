@@ -55,3 +55,15 @@
 .nosy-calendar .fc .fc-popover { background: var(--nc-popover-bg); border-style: solid; border-color: var(--nc-popover-border); border-radius: 7px; box-shadow: var(--shadow-s, 0 4px 16px #0002); }
 /* Handle hit boxes remain at least 8px, independent of text/grid/edge controls. */
 .nosy-event.nosy-resize-enabled .fc-event-resizer { min-width: 8px; min-height: 8px; }
+
+/* A separate, pointer-transparent outline leaves role borders, hover and keyboard focus intact. */
+.nosy-event.nosy-focused-note::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  outline: 2px solid var(--nc-focused-note, var(--interactive-accent, #6750a4));
+  outline-offset: 0;
+  pointer-events: none;
+}
+body.css-settings-manager:not(.nosy-calendar-focused-note-enabled) .nosy-event.nosy-focused-note::after { content: none; }

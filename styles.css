@@ -862,6 +862,23 @@ settings:
       "collapsed": true
     },
     {
+      "id": "nosy-calendar-focused-note-enabled",
+      "title": "Focused note highlighting",
+      "description": "Outline events only while their Markdown note pane has focus.",
+      "type": "class-toggle",
+      "default": true
+    },
+    {
+      "id": "nosy-calendar-focused-note-width",
+      "title": "Focused note outline thickness",
+      "type": "variable-number-slider",
+      "default": 2,
+      "min": 1,
+      "max": 6,
+      "step": 1,
+      "format": "px"
+    },
+    {
       "id": "nosy-calendar-now-width",
       "title": "Now-line thickness",
       "type": "variable-number-slider",
@@ -908,6 +925,14 @@ settings:
           "value": "nosy-calendar-highlights-custom"
         }
       ]
+    },
+    {
+      "id": "nosy-calendar-focused-note",
+      "title": "Focused note outline",
+      "type": "variable-themed-color",
+      "format": "hex",
+      "default-light": "#6750a4",
+      "default-dark": "#b6a3ec"
     },
     {
       "id": "nosy-calendar-today-bg",
@@ -1282,6 +1307,52 @@ settings:
 .nosy-calendar .fc .fc-toolbar-title { font-size: 1.2em; }
 .nosy-calendar .fc .fc-button { padding: 4px 8px; height: auto; box-shadow: none; }
 .nosy-calendar .fc .fc-button-primary:not(:disabled).fc-button-active { color: var(--text-on-accent); }
+
+/* FullCalendar renders natural-height sections on mobile Day and Week. */
+.nosy-calendar.nosy-calendar-mobile-timegrid { min-height: 0; overflow: hidden; }
+.nosy-calendar-mobile-timegrid .nosy-calendar-host { min-height: 0; }
+.nosy-calendar-mobile-timegrid .fc-view-harness {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior-y: contain;
+}
+.nosy-calendar-mobile-timegrid .nosy-all-day-summary {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  background: var(--background-primary);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.nosy-calendar-mobile-timegrid .nosy-all-day-summary button { min-height: 28px; }
+.nosy-calendar-mobile-timegrid .nosy-all-day-more[hidden] { display: none; }
+.nosy-calendar-mobile-timegrid .nosy-all-day-collapsed .fc-scrollgrid-section:has(.fc-daygrid-body, .fc-timegrid-divider) {
+  display: none;
+}
+.nosy-calendar-mobile-timegrid .fc-timegrid .fc-daygrid-body .fc-daygrid-event .fc-event-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nosy-all-day-list { padding-inline-start: 0; list-style: none; }
+.nosy-all-day-list li + li { margin-top: 6px; }
+.nosy-all-day-list button { width: 100%; height: auto; white-space: normal; text-align: start; }
+
+.nosy-calendar .fc a[data-nosy-daily-note] {
+  cursor: pointer;
+  text-decoration: underline;
+}
+.nosy-calendar .fc a[data-nosy-create-daily-note] { text-decoration-style: dotted; }
+.nosy-calendar .fc a[data-nosy-daily-note]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
 .nosy-calendar .fc-event { cursor: pointer; }
 .nosy-calendar .fc-event:focus-visible { outline: 2px solid var(--text-normal); outline-offset: 2px; }
 .nosy-calendar .fc .fc-daygrid-event { white-space: normal; }
@@ -1429,6 +1500,18 @@ settings:
 /* Handle hit boxes remain at least 8px, independent of text/grid/edge controls. */
 .nosy-event.nosy-resize-enabled .fc-event-resizer { min-width: 8px; min-height: 8px; }
 
+/* A separate, pointer-transparent outline leaves role borders, hover and keyboard focus intact. */
+.nosy-event.nosy-focused-note::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  outline: 2px solid var(--nc-focused-note, var(--interactive-accent, #6750a4));
+  outline-offset: 0;
+  pointer-events: none;
+}
+body.css-settings-manager:not(.nosy-calendar-focused-note-enabled) .nosy-event.nosy-focused-note::after { content: none; }
+
 .nosy-calendar, .nosy-event {
   --nc-toolbar-fg: var(--text-normal, #222);
   --nc-toolbar-bg: var(--interactive-normal, #eee);
@@ -1456,6 +1539,7 @@ settings:
   --nc-axis-bg: var(--background-primary, #fff);
   --nc-all-day-fg: var(--text-muted, #666);
   --nc-all-day-bg: var(--background-secondary, #f5f5f5);
+  --nc-focused-note: var(--interactive-accent, #6750a4);
   --nc-today-bg: color-mix(in srgb, var(--interactive-accent, #6750a4) 7%, var(--background-primary, #fff));
   --nc-weekend-bg: color-mix(in srgb, var(--background-secondary, #eee) 45%, var(--background-primary, #fff));
   --nc-outside-bg: var(--background-secondary, #f5f5f5);
@@ -1523,6 +1607,8 @@ body.css-settings-manager.nosy-calendar-axis-custom .nosy-calendar, body.css-set
 body.theme-dark.css-settings-manager.nosy-calendar-axis-custom .nosy-calendar, body.theme-dark.css-settings-manager.nosy-calendar-axis-custom .nosy-event { --nc-all-day-fg: var(--nosy-calendar-all-day-fg, #aaa); }
 body.css-settings-manager.nosy-calendar-axis-custom .nosy-calendar, body.css-settings-manager.nosy-calendar-axis-custom .nosy-event { --nc-all-day-bg: var(--nosy-calendar-all-day-bg, #f5f5f5); }
 body.theme-dark.css-settings-manager.nosy-calendar-axis-custom .nosy-calendar, body.theme-dark.css-settings-manager.nosy-calendar-axis-custom .nosy-event { --nc-all-day-bg: var(--nosy-calendar-all-day-bg, #262626); }
+body.css-settings-manager.nosy-calendar-highlights-custom .nosy-calendar, body.css-settings-manager.nosy-calendar-highlights-custom .nosy-event { --nc-focused-note: var(--nosy-calendar-focused-note, #6750a4); }
+body.theme-dark.css-settings-manager.nosy-calendar-highlights-custom .nosy-calendar, body.theme-dark.css-settings-manager.nosy-calendar-highlights-custom .nosy-event { --nc-focused-note: var(--nosy-calendar-focused-note, #b6a3ec); }
 body.css-settings-manager.nosy-calendar-highlights-custom .nosy-calendar, body.css-settings-manager.nosy-calendar-highlights-custom .nosy-event { --nc-today-bg: var(--nosy-calendar-today-bg, #f4f0fc); }
 body.theme-dark.css-settings-manager.nosy-calendar-highlights-custom .nosy-calendar, body.theme-dark.css-settings-manager.nosy-calendar-highlights-custom .nosy-event { --nc-today-bg: var(--nosy-calendar-today-bg, #2c2638); }
 body.css-settings-manager.nosy-calendar-highlights-custom .nosy-calendar, body.css-settings-manager.nosy-calendar-highlights-custom .nosy-event { --nc-weekend-bg: var(--nosy-calendar-weekend-bg, #fafafa); }
@@ -1599,6 +1685,7 @@ body.theme-dark.css-settings-manager.nosy-calendar-layout-custom .nosy-calendar,
 .nosy-calendar .fc .fc-timegrid-axis-cushion { font-size: var(--nosy-calendar-all-day-size, 11px); }
 .nosy-calendar .fc .fc-timegrid-axis-cushion { font-weight: var(--nosy-calendar-all-day-weight, 500); }
 .nosy-calendar .fc .fc-timegrid-axis-cushion, .nosy-calendar .fc .fc-timegrid-slot-label-cushion { min-width: var(--nosy-calendar-axis-width, 60px); }
+.nosy-event.nosy-focused-note::after { outline-width: var(--nosy-calendar-focused-note-width, 2px); }
 .nosy-calendar .fc .fc-timegrid-now-indicator-line { border-top-width: var(--nosy-calendar-now-width, 2px); }
 .nosy-event:hover { --nc-hover-width: var(--nosy-calendar-hover-width, 1px); }
 .nosy-calendar .nosy-event:focus-visible { outline-width: var(--nosy-calendar-focus-width, 2px); }

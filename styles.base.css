@@ -39,6 +39,52 @@
 .nosy-calendar .fc .fc-toolbar-title { font-size: 1.2em; }
 .nosy-calendar .fc .fc-button { padding: 4px 8px; height: auto; box-shadow: none; }
 .nosy-calendar .fc .fc-button-primary:not(:disabled).fc-button-active { color: var(--text-on-accent); }
+
+/* FullCalendar renders natural-height sections on mobile Day and Week. */
+.nosy-calendar.nosy-calendar-mobile-timegrid { min-height: 0; overflow: hidden; }
+.nosy-calendar-mobile-timegrid .nosy-calendar-host { min-height: 0; }
+.nosy-calendar-mobile-timegrid .fc-view-harness {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior-y: contain;
+}
+.nosy-calendar-mobile-timegrid .nosy-all-day-summary {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+  background: var(--background-primary);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.nosy-calendar-mobile-timegrid .nosy-all-day-summary button { min-height: 28px; }
+.nosy-calendar-mobile-timegrid .nosy-all-day-more[hidden] { display: none; }
+.nosy-calendar-mobile-timegrid .nosy-all-day-collapsed .fc-scrollgrid-section:has(.fc-daygrid-body, .fc-timegrid-divider) {
+  display: none;
+}
+.nosy-calendar-mobile-timegrid .fc-timegrid .fc-daygrid-body .fc-daygrid-event .fc-event-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nosy-all-day-list { padding-inline-start: 0; list-style: none; }
+.nosy-all-day-list li + li { margin-top: 6px; }
+.nosy-all-day-list button { width: 100%; height: auto; white-space: normal; text-align: start; }
+
+.nosy-calendar .fc a[data-nosy-daily-note] {
+  cursor: pointer;
+  text-decoration: underline;
+}
+.nosy-calendar .fc a[data-nosy-create-daily-note] { text-decoration-style: dotted; }
+.nosy-calendar .fc a[data-nosy-daily-note]:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
 .nosy-calendar .fc-event { cursor: pointer; }
 .nosy-calendar .fc-event:focus-visible { outline: 2px solid var(--text-normal); outline-offset: 2px; }
 .nosy-calendar .fc .fc-daygrid-event { white-space: normal; }

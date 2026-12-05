@@ -61,7 +61,7 @@ export class EventColorsEditor extends Modal {
     head.append(header); this.rows = table.createEl('tbody'); table.append(head, this.rows); scroll.append(table); this.contentEl.append(scroll);
     this.contentEl.append(this.button('+ Add rule', () => { this.draft.push(newColorRule(this.contentEl.win)); this.renderRows(); }));
     const help = this.contentEl.createEl('p'); help.className = 'nosy-color-help';
-    help.textContent = 'Choose a value type or a typed source suggestion. Empty text and null are explicit values. Dates accept ISO dates/timestamps; links use [[note]] syntax (manual links are vault-relative). Lists accept JSON arrays, e.g. ["work", 5, false]. Object/file values are unsupported. Contains is available for text or list properties; other value kinds never match contains.';
+    help.textContent = 'Choose a value type or a typed source suggestion. Empty text and null are explicit values. Dates accept ISO dates/timestamps; links use [[note]] syntax (manual links are vault-relative). Use = for a single link; contains matches text substrings or whole list members. Lists accept JSON arrays, e.g. ["work", 5, false]. Object/file values are unsupported.';
     this.contentEl.append(help);
     this.message = this.contentEl.createEl('p'); this.message.setAttribute('role', 'status'); this.contentEl.append(this.message);
     const actions = this.contentEl.createDiv(); actions.className = 'nosy-role-actions';

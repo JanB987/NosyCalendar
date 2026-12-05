@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { BooleanValue, DateValue, LinkValue, ListValue, NullValue, NumberValue, StringValue, Value, type App, type BasesEntry } from 'obsidian';
 import { comparisonError, compileColors, contrastingText, matchesColor, nativeLiteral, newColorRule, readColorRules, ruleFeedback, supportsContains,
   validateColorRules, valueSuggestions, type ColorRule } from '../src/colors';
+import { linkVault } from './link-vault-fixture';
 
-const app = {} as App;
+const app = linkVault(['Project.md','PRJT - Debeka.md','notes/Test.md']).app;
 const entry = (value: Value | null): BasesEntry => ({ file: { path: 'notes/Test.md' }, getValue: () => value } as unknown as BasesEntry);
 const rule = (changes: Partial<ColorRule> = {}): ColorRule => ({ id: 'one', property: 'note.status', operator: '=', operand: { type: 'text', value: 'Waiting' }, color: '#123456', ...changes });
 

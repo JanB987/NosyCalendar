@@ -9,6 +9,7 @@ import { FuzzySuggestModal } from './obsidian-stub';
 import { EventColorsEditor } from '../src/color-editor';
 import { type ColorRule, type Literal } from '../src/colors';
 import type { PropertyPicker } from '../src/role-editor';
+import { linkVault } from './link-vault-fixture';
 
 const dom = new JSDOM('<!doctype html><body></body>'); globalThis.document = dom.window.document;
 installDomHelpers(dom.window.document);
@@ -41,7 +42,7 @@ test('owning-window ID generation retains browser-only fallbacks when randomUUID
     assert.notEqual(newRole('A', owner).id, newRole('B', owner).id);
   } finally { popout.window.close(); }
 });
-const app = {} as App;
+const app = linkVault(['Project.md','PRJT - Debeka.md','a.md','Start file/Welcome.md']).app;
 const properties = ['note.Exact CASE.With Spaces', 'formula.score', 'note.done'] as const;
 const entries = [{ file: { path: 'a.md' }, getValue: (key: string) => key === 'note.done' ? new BooleanValue(false) : key === 'formula.score' ? new NumberValue(0) : new StringValue('Waiting') }] as unknown as BasesEntry[];
 const button = (root: HTMLElement, text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find(el => el.textContent === text)!;

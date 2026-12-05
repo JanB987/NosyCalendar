@@ -99,10 +99,12 @@ export const groups = [
     ['all-day-bg','All-day axis background','var(--background-secondary, #f5f5f5)','#f5f5f5','#262626']
   ]],
   ['highlights', 'Highlights', [
+    ['focused-note-width','Focused note outline thickness','.nosy-event.nosy-focused-note::after','outline-width',2,1,6,'px'],
     ['now-width','Now-line thickness',`${fc} .fc-timegrid-now-indicator-line`,'border-top-width',2,1,6,'px'],
     ['hover-width','Hover ring thickness','.nosy-event:hover','--nc-hover-width',1,0,4,'px'],
     ['focus-width','Keyboard focus ring thickness',`${root} .nosy-event:focus-visible`,'outline-width',2,1,6,'px']
   ], [
+    ['focused-note','Focused note outline','var(--interactive-accent, #6750a4)','#6750a4','#b6a3ec'],
     ['today-bg','Today surface','color-mix(in srgb, var(--interactive-accent, #6750a4) 7%, var(--background-primary, #fff))','#f4f0fc','#2c2638'],
     ['weekend-bg','Weekend surface','color-mix(in srgb, var(--background-secondary, #eee) 45%, var(--background-primary, #fff))','#fafafa','#222222'],
     ['outside-bg','Adjacent-month surface','var(--background-secondary, #f5f5f5)','#f5f5f5','#262626'],
@@ -151,6 +153,7 @@ export const colors = groups.flatMap(([group,,, colors]) => colors.map(([key,tit
 })));
 export const settings = groups.flatMap(([group,title,controls,groupColors]) => [
   {id:prefix+group, title, type:'heading', level:1, collapsed:true},
+  ...(group === 'highlights' ? [{id:prefix+'focused-note-enabled',title:'Focused note highlighting',description:'Outline events only while their Markdown note pane has focus.',type:'class-toggle',default:true}] : []),
   ...numeric.filter(control=>controls.some(([key])=>prefix+key===control.id)).map(({selector,property,...metadata})=>metadata),
   {id:prefix+group+'-colors',title:'Colors: Theme / Custom',type:'class-select',allowEmpty:false,default:prefix+group+'-theme',
     description:'Theme follows Obsidian. Custom uses the light/dark pickers below. Use the reset button to restore defaults.',

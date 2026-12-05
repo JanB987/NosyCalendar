@@ -12,6 +12,8 @@ import { FuzzySuggestModal } from './obsidian-stub';
 import type { PropertyPicker } from '../src/role-editor';
 import { COLORS_KEY, type ColorRule, type Literal } from '../src/colors';
 import { isoWeek } from '../src/iso-weeks';
+import { linkVault } from './link-vault-fixture';
+import { linkCalendarFixture } from './link-calendar-fixture';
 
 // Real view, editor DOM and FullCalendar; only the unavailable Obsidian host APIs are doubled.
 const dom = new JSDOM('<!doctype html><body></body>', { pretendToBeVisual: true });
@@ -40,15 +42,41 @@ const frame = () => new Promise<void>(resolve => win.requestAnimationFrame(() =>
 const button = (root: HTMLElement, text: string) => [...root.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === text)!;
 after(() => dom.window.close());
 
+test('real editor counts cross-note targets once and fills every normal/rolled role across modes and overflow',async()=>{
+  const f=linkCalendarFixture(document);
+  try{
+    await f.frame();f.calendar.changeView('dayGridMonth','2026-11-23');await f.frame();
+    const saved=JSON.stringify(f.settings);await f.open();
+    assert.match(f.snapshot().feedback!,/^3 of 5 source notes/);assert.match(f.snapshot().feedback!,/use =/);assert.equal(f.snapshot().containsDisabled,false,'mixed text values keep text contains available');
+    assert.equal(f.selectDone(),3,'one DONE link, one OTHER link and one text suggestion');
+    assert.match(f.snapshot().feedback!,/^3 of 5 source notes/);await f.save();
+    for(const mode of ['timeGridWeek','timeGridDay','dayGridMonth','multiMonthYear']){
+      f.calendar.changeView(mode,'2026-11-23');await f.frame();const snap=f.snapshot();
+      assert.equal(snap.events.length,10);assert.equal(snap.events.filter(event=>event.fill==='#00aa00').length,6);
+      assert.equal(snap.events.filter(event=>event.rolled&&event.fill==='#00aa00').length,3);
+      assert.ok(snap.events.every(event=>event.border===(event.role==='scheduled'?'#325cff':'#d93b54')));
+    }
+    f.calendar.changeView('dayGridMonth','2026-11-23');f.calendar.setOption('dayMaxEvents',1);await f.frame();
+    f.host.querySelector<HTMLAnchorElement>('.fc-daygrid-more-link')!.click();await f.frame();
+    assert.ok([...f.host.querySelectorAll<HTMLElement>('.fc-popover .nosy-event')].some(event=>event.style.backgroundColor==='rgb(0, 170, 0)'));
+    await f.onlyLinks(true);await f.open();assert.equal(f.snapshot().containsDisabled,true);assert.match(f.snapshot().feedback!,/^3 of 4/);
+    document.querySelector<HTMLButtonElement>('.nosy-color-editor .nosy-role-actions button:last-child')!.click();await f.onlyLinks(false);
+    for(const kind of ['list','nested'] as const){await f.list(kind);await f.open();assert.match(f.snapshot().feedback!,/^3 of 5/);assert.equal(f.snapshot().events.filter(event=>event.fill==='#00aa00').length,6);document.querySelector<HTMLButtonElement>('.nosy-color-editor .nosy-role-actions button:last-child')!.click();}
+    const snap=f.snapshot();assert.equal(snap.writes,0);assert.equal(snap.notesUnchanged,true);
+    assert.notEqual(snap.settings,saved,'only explicit editor Save/test rule changes alter fixture config');
+  }finally{f.close();}
+});
+
 async function fixture(rolled = false) {
   const host = document.createElement('div'); document.body.append(host);
   const fm: Record<string, unknown> = { scheduled: rolled ? '2025-11-20T09:00' : '2026-11-23T09:00', until: rolled ? '2025-11-20T10:00' : '2026-11-23T10:00', 'Exact Other.Start': '2026-11-23T11:00' };
   const file = Object.assign(new TFile(), { path: 'event.md', basename: 'Note', extension: 'md' });
+  const links = linkVault(['Project.md','PRJT - Debeka.md']);
   const configValues: Record<string, unknown> = rolled ? { [ROLES_KEY]: [{ id: 'reminder', label: 'Reminder', startProperty: 'note.scheduled', endProperty: 'note.until', rollPastDates: true, edgeColor: '#123456' }] } : {};
   let writes = 0, opens = 0;
   const listeners = new Set<(...args: unknown[]) => void>();
-  const app = { vault: { getMarkdownFiles: () => [file], getAbstractFileByPath: () => file },
-    metadataCache: { getFileCache: () => ({ frontmatter: fm }), on: (_name: string, callback: (...args: unknown[]) => void) => { listeners.add(callback); return callback; }, offref: (callback: (...args: unknown[]) => void) => listeners.delete(callback) },
+  const app = { vault: { getFiles: () => [file,...links.files], getMarkdownFiles: () => [file], getAbstractFileByPath: () => file },
+    metadataCache: { getFirstLinkpathDest: links.resolver, getFileCache: () => ({ frontmatter: fm }), on: (_name: string, callback: (...args: unknown[]) => void) => { listeners.add(callback); return callback; }, offref: (callback: (...args: unknown[]) => void) => listeners.delete(callback) },
     workspace: { on() {}, offref() {}, getLeaf: () => ({ openFile: async () => { opens++; } }) },
     fileManager: { processFrontMatter: async (_file: TFile, callback: (value: Record<string, unknown>) => void) => {
       const draft = { ...fm }; callback(draft); Object.assign(fm, draft); writes++;

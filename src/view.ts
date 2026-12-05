@@ -1,6 +1,6 @@
 import { detachedEl } from './dom';
-import { BasesView, DateValue, Keymap, Notice, TFile, type BasesEntry, type BasesPropertyId, type QueryController } from 'obsidian';
-import { Calendar, type EventDropArg, type EventInput, type EventSourceApi } from '@fullcalendar/core';
+import { BasesView, DateValue, Keymap, Modal, Notice, Platform, TFile, type BasesEntry, type BasesPropertyId, type QueryController } from 'obsidian';
+import { Calendar, type EventApi, type EventDropArg, type EventInput, type EventSourceApi } from '@fullcalendar/core';
 import dayGridPlugin from '@fullcalendar/daygrid';
 import timeGridPlugin from '@fullcalendar/timegrid';
 import multiMonthPlugin from '@fullcalendar/multimonth';
@@ -18,8 +18,13 @@ import { COLORS_KEY, comparisonError, compileColors, contrastingText, readColorR
 import { EventColorsEditor } from './color-editor';
 import { StyleLayout } from './style-layout';
 import { isoPeriod } from './iso-weeks';
+import { FocusedNoteDecoration, type FocusedNoteTracker } from './focused-note';
+
+import { isTimeGrid, MobileAllDay } from './mobile-time-grid';
+import type { DailyNoteResolver } from './daily-notes';
 
 export const VIEW_TYPE = 'nosy-calendar';
+type NoteLeaf = ReturnType<typeof Keymap.isModEvent>;
 interface RenderedNote { access: MoveAccess; resizeAccess: MoveAccess; file: TFile; role: CalendarRole; projection: DateProjection }
 interface DragContext extends RenderedNote { mappingVersion: number; dataRevision: number; kind: 'move' | 'resize' }
 
@@ -28,10 +33,18 @@ export class NosyCalendarView extends BasesView {
   private root: HTMLElement | null = null;
   private status: HTMLElement | null = null;
   private calendar: Calendar | null = null;
+  private details: Modal | null = null;
+  private diagnostics: string[] = [];
+  private allDay: MobileAllDay | null = null;
+  private allDayCollapsed = false;
+  private allDayOverflow: Modal | null = null;
   private source: EventSourceApi | null = null;
   private refreshFrame: number | null = null;
   private resizeFrame: number | null = null;
   private disposed = false;
+  private dailyDates = new Map<HTMLElement, { label: HTMLAnchorElement; date: Date }>();
+  private dailyNoteFrame: number | null = null;
+  private openingDailyNotes = new Set<string>();
   private eventKeys = new Map<HTMLElement, (event: KeyboardEvent) => void>();
   private rendered = new Map<string, RenderedNote>();
   private dragContext: DragContext | null = null;
@@ -49,8 +62,9 @@ export class NosyCalendarView extends BasesView {
   private configError = '';
   private migrationError = '';
   private styleLayout: StyleLayout | null = null;
+  private noteHighlight: FocusedNoteDecoration | null = null;
 
-  constructor(controller: QueryController, private parent: HTMLElement, private onDisposed: () => void, private saves: SerialSaves, private now = () => new Date()) {
+  constructor(controller: QueryController, private parent: HTMLElement, private onDisposed: () => void, private saves: SerialSaves, private now = () => new Date(), private focus?: FocusedNoteTracker, private dailyNotes?: DailyNoteResolver) {
     super(controller);
   }
 
@@ -58,34 +72,93 @@ export class NosyCalendarView extends BasesView {
     this.disposed = false;
     const doc = this.parent.ownerDocument;
     const win = doc.defaultView!;
+    const mobile = Platform.isMobile;
     const root = this.root = this.parent.createDiv();
     root.className = 'nosy-calendar';
+    if (this.focus) {
+      this.register(this.focus.watchCalendar(root));
+      this.noteHighlight = new FocusedNoteDecoration(this.focus);
+    }
     this.parent.append(root);
     const status = this.status = root.createDiv();
     status.className = 'nosy-calendar-status';
+    status.hidden = true;
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
     root.append(status);
     const host = root.createDiv();
     host.className = 'nosy-calendar-host';
     root.append(host);
+    if (this.dailyNotes) {
+      this.register(this.dailyNotes.subscribe(() => {
+        if (this.dailyNoteFrame !== null) return;
+        this.dailyNoteFrame = win.requestAnimationFrame(() => {
+          this.dailyNoteFrame = null;
+          for (const { label, date } of this.dailyDates.values()) this.updateDailyNoteLink(label, date);
+          this.renderDetails();
+        });
+      }));
+      this.registerDomEvent(host, 'click', event => {
+        const target = event.target as Element | null;
+        const link = target?.closest<HTMLElement>('[data-nosy-daily-note]');
+        const path = link?.dataset.nosyDailyNote;
+        if (!path) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void this.openDailyNote(path, Keymap.isModEvent(event));
+      });
+    }
     this.calendar = new Calendar(host, {
       ...resizeRendering,
       plugins: [timeGridPlugin, dayGridPlugin, multiMonthPlugin, interactionPlugin],
       initialView: 'timeGridWeek',
       firstDay: 1, timeZone: 'local', locale: 'en',
       now: this.now,
-      height: '100%',
-      headerToolbar: { left: 'prev,next today calendarRoles eventColors', center: 'title', right: 'timeGridWeek,timeGridDay,dayGridMonth,multiMonthYear' },
+      height: mobile ? 'auto' : '100%',
+      headerToolbar: { left: 'prev,next today calendarRoles eventColors calendarDetails', center: 'title', right: 'timeGridWeek,timeGridDay,dayGridMonth,multiMonthYear' },
       customButtons: {
         calendarRoles: { text: 'Calendar roles', hint: 'Configure roles for this Base view', click: () => this.openRolesEditor() },
-        eventColors: { text: 'Event colors', hint: 'Configure conditional fills for this Base view', click: () => this.openColorsEditor() }
+        eventColors: { text: 'Event colors', hint: 'Configure conditional fills for this Base view', click: () => this.openColorsEditor() },
+        calendarDetails: { text: 'Calendar details', hint: 'Show calendar results and diagnostics', click: () => this.openDetails() }
       },
       buttonText: { today: 'Today', week: 'Week', day: 'Day', month: 'Month', year: 'Year' },
       buttonHints: { prev: 'Previous period', next: 'Next period', today: 'Go to today' },
-      views: { dayGridMonth: { weekNumbers: true }, multiMonthYear: { buttonText: 'Year', weekNumbers: true } },
+      views: {
+        ...(mobile ? { timeGrid: { dayMaxEvents: false, dayMaxEventRows: 2 } } : {}),
+        dayGridMonth: { weekNumbers: true }, multiMonthYear: { buttonText: 'Year', weekNumbers: true }
+      },
+      viewDidMount: ({ view, el }) => {
+        if (!mobile) return;
+        const sharedScroll = isTimeGrid(view.type);
+        root.classList.toggle('nosy-calendar-mobile-timegrid', sharedScroll);
+        if (sharedScroll) {
+          this.allDay = new MobileAllDay(el, this.allDayCollapsed, collapsed => {
+            this.allDayCollapsed = collapsed;
+            this.calendar?.updateSize();
+          }, events => this.openAllDayOverflow(events));
+          this.allDay.update(view, this.calendar!.getEvents());
+        }
+        // Apply the other view's height after FullCalendar finishes mounting it.
+        const height = sharedScroll ? 'auto' : '100%';
+        queueMicrotask(() => {
+          if (this.calendar?.view.type !== view.type || !el.isConnected) return;
+          if (this.calendar.getOption('height') !== height) this.calendar.setOption('height', height);
+          // FullCalendar's drag auto-scroller discovers its scrollports by this class.
+          if (sharedScroll) el.parentElement?.classList.add('fc-scroller');
+        });
+      },
+      viewWillUnmount: () => {
+        this.allDay?.dispose(); this.allDay = null;
+        this.allDayOverflow?.close(); this.allDayOverflow = null;
+      },
+      eventsSet: events => {
+        if (this.allDay && this.calendar) this.allDay.update(this.calendar.view, events);
+      },
       weekNumberCalculation: 'ISO', weekNumbers: false, weekText: 'W',
       datesSet: info => {
+        void this.dailyNotes?.refresh();
+        this.renderDetails();
+        if (this.allDay && this.calendar) this.allDay.update(info.view, this.calendar.getEvents());
         const heading = host.querySelector('.fc-toolbar-title')?.parentElement;
         if (!heading) return;
         heading.classList.add('nosy-heading');
@@ -104,6 +177,16 @@ export class NosyCalendarView extends BasesView {
         }
         return { domNodes };
       },
+      dayHeaderDidMount: info => {
+        if (isTimeGrid(info.view.type)) this.mountDailyDate(info.el, info.date, '.fc-col-header-cell-cushion');
+      },
+      dayHeaderWillUnmount: info => { this.dailyDates.delete(info.el); },
+      dayCellDidMount: info => {
+        if (info.view.type === 'dayGridMonth' || info.view.type === 'multiMonthYear') {
+          this.mountDailyDate(info.el, info.date, '.fc-daygrid-day-number[id]');
+        }
+      },
+      dayCellWillUnmount: info => { this.dailyDates.delete(info.el); },
       eventTimeFormat: { hour: '2-digit', minute: '2-digit', hour12: false },
       slotLabelFormat: { hour: '2-digit', minute: '2-digit', hour12: false },
       editable: false, eventStartEditable: false, eventDurationEditable: false,
@@ -142,6 +225,7 @@ export class NosyCalendarView extends BasesView {
       eventClassNames: eventClasses,
       eventContent: info => eventContents(doc, info),
       eventDidMount: info => {
+        this.noteHighlight?.mount(info.el, info.event.extendedProps.path);
         this.styleLayout?.mount(info.el);
         if (info.event.borderColor) info.el.style.setProperty('--nosy-role-edge', info.event.borderColor);
         if (info.event.backgroundColor) {
@@ -171,6 +255,7 @@ export class NosyCalendarView extends BasesView {
         this.eventKeys.set(info.el, key);
       },
       eventWillUnmount: info => {
+        this.noteHighlight?.unmount(info.el);
         this.styleLayout?.unmount(info.el);
         const key = this.eventKeys.get(info.el);
         if (key) info.el.removeEventListener('keydown', key);
@@ -181,7 +266,11 @@ export class NosyCalendarView extends BasesView {
       this.disposed = true;
       if (this.refreshFrame !== null) win.cancelAnimationFrame(this.refreshFrame);
       if (this.resizeFrame !== null) win.cancelAnimationFrame(this.resizeFrame);
+      if (this.dailyNoteFrame !== null) win.cancelAnimationFrame(this.dailyNoteFrame);
+      this.dailyNoteFrame = null;
+      this.dailyDates.clear();
       this.refreshFrame = this.resizeFrame = null;
+      this.noteHighlight?.dispose(); this.noteHighlight = null;
       this.styleLayout?.dispose(); this.styleLayout = null;
       this.calendar?.destroy();
       this.calendar = null;
@@ -194,6 +283,7 @@ export class NosyCalendarView extends BasesView {
       this.dragging = false;
       this.editor?.close(); this.editor = null;
       this.colorEditor?.close(); this.colorEditor = null;
+      this.details?.close(); this.details = null;
       root.remove();
       this.root = this.status = null;
       this.onDisposed();
@@ -308,6 +398,51 @@ export class NosyCalendarView extends BasesView {
     this.colorEditor.open();
   }
 
+  private openDetails(): void {
+    if (this.disposed || this.details) return;
+    const modal = this.details = new Modal(this.app);
+    modal.setTitle('Calendar details');
+    modal.onClose = () => { this.details = null; };
+    this.renderDetails();
+    modal.open();
+  }
+
+  private renderDetails(): void {
+    const content = this.details?.contentEl;
+    if (!content) return;
+    content.replaceChildren();
+    const list = content.createEl('ul');
+    for (const message of this.diagnostics) list.createEl('li', { text: message });
+    if (this.dailyNotes && this.calendar) {
+      const expected = this.dailyNotes.expectedPath(this.calendar.getDate());
+      const item = list.createEl('li');
+      if (expected) {
+        const exists = this.app.vault.getFileByPath(expected);
+        item.createSpan({ text: exists ? 'Daily note for the selected date ' : 'Click the selected date to create ' });
+        item.createEl('code', { text: expected });
+      } else {
+        item.textContent = 'Daily note settings are unavailable. Set a Daily note path pattern in NosyCalendar settings.';
+      }
+    }
+  }
+
+  private openAllDayOverflow(events: EventApi[]): void {
+    if (this.disposed || this.allDayOverflow) return;
+    const modal = this.allDayOverflow = new Modal(this.app);
+    modal.setTitle('All-day events');
+    modal.onClose = () => { this.allDayOverflow = null; };
+    const list = modal.contentEl.createEl('ul', { cls: 'nosy-all-day-list' });
+    for (const event of events) {
+      const item = list.createEl('li');
+      const button = item.createEl('button', { text: `${event.startStr} · ${event.title}` });
+      button.addEventListener('click', click => {
+        modal.close();
+        this.openNote(event.extendedProps.path, Keymap.isModEvent(click));
+      });
+    }
+    modal.open();
+  }
+
   private queueRefresh(): void {
     if (this.disposed || !this.calendar || this.refreshFrame !== null || this.dragging || this.saving) return;
     const win = this.parent.ownerDocument.defaultView!;
@@ -320,9 +455,10 @@ export class NosyCalendarView extends BasesView {
   private refresh(): void {
     const roles = this.roles();
     const colors = readColorRules(this.config.get(COLORS_KEY), this.app);
+    const diagnostics: string[] = [];
     for (const [index, rule] of colors.rules.entries()) {
       const error = comparisonError([rule], this.data.data);
-      if (error) colors.errors.push(`Event color rule ${index + 1}: ${error.replace(/^Rule 1: /, '')}`);
+      if (error) diagnostics.push(`Event color rule ${index + 1}: ${error.replace(/^Rule 1: /, '')}`);
     }
     const colorFor = compileColors(colors.rules, this.app);
     const fills = new Map(this.data.data.map(entry => [entry.file.path, colorFor(entry)]));
@@ -385,17 +521,18 @@ export class NosyCalendarView extends BasesView {
       this.source = this.calendar!.addEventSource(events);
     });
     const omitted = [...omissions.values()].reduce((sum, count) => sum + count, 0);
-    const messages: string[] = [];
-    messages.push(...colors.errors);
-    messages.push(...roleErrors);
+    const messages = [...colors.errors, ...roleErrors];
     if (this.configError) messages.push(this.configError);
     if (!roles.some(role => role.startProperty)) messages.push('Open Calendar roles and map Start for at least one role. End is optional.');
-    else if (!events.length && !this.awaiting.size) messages.push('No dated matches in the current Bases results.');
-    if (omitted) messages.push(`${omitted} omitted (${[...omissions].map(([reason, count]) => `${count} ${reason}`).join('; ')}).`);
-    if (readOnly.size) messages.push([...readOnly].map(([reason, count]) => `${count} — ${reason}`).join(' '));
+    if (!events.length && !this.awaiting.size) diagnostics.push('No dated matches in the current Bases results.');
+    else diagnostics.unshift(`${events.length} calendar events from ${this.data.data.length} Bases results.`);
+    if (omitted) diagnostics.push(`${omitted} omitted (${[...omissions].map(([reason, count]) => `${count} ${reason}`).join('; ')}).`);
+    if (readOnly.size) diagnostics.push([...readOnly].map(([reason, count]) => `${count} — ${reason}`).join(' '));
     const shared = sharedProperties(roles);
-    if (shared.length) messages.push(`Shared fields: ${shared.join(', ')}. Edits affect every role using these fields.`);
-    if (this.awaiting.size) messages.push('Change saved; waiting for updated Bases results.');
+    if (shared.length) diagnostics.push(`Shared fields: ${shared.join(', ')}. Edits affect every role using these fields.`);
+    if (this.awaiting.size) diagnostics.push('Change saved; waiting for updated Bases results.');
+    this.diagnostics = diagnostics;
+    this.renderDetails();
     this.status!.textContent = messages.join(' ');
     this.status!.hidden = messages.length === 0;
   }
@@ -464,10 +601,56 @@ export class NosyCalendarView extends BasesView {
     return dateInput(value, original);
   }
 
-  private openNote(path: unknown, newLeaf: boolean | 'tab' | 'split' | 'window'): void {
-    if (this.disposed || this.dragging || Date.now() < this.suppressClickUntil || typeof path !== 'string') return;
+  private mountDailyDate(cell: HTMLElement, date: Date, selector: string): void {
+    if (!this.dailyNotes) return;
+    const label = cell.querySelector<HTMLAnchorElement>(selector);
+    if (!label) return;
+    this.dailyDates.set(cell, { label, date });
+    this.updateDailyNoteLink(label, date);
+  }
+
+  private updateDailyNoteLink(label: HTMLAnchorElement, date: Date): void {
+    if (!this.dailyNotes) return;
+    const path = this.dailyNotes.expectedPath(date);
+    if (path) {
+      const create = !this.app.vault.getFileByPath(path);
+      label.dataset.nosyDailyNote = path;
+      label.href = this.dailyNotes.href(path);
+      label.toggleAttribute('data-nosy-create-daily-note', create);
+      label.title = create ? 'Create daily note' : 'Open daily note';
+    } else {
+      delete label.dataset.nosyDailyNote;
+      label.removeAttribute('href');
+      label.removeAttribute('data-nosy-create-daily-note');
+      label.removeAttribute('title');
+    }
+  }
+
+  private canOpenNote(): boolean {
+    return !this.disposed && !this.dragging && Date.now() >= this.suppressClickUntil;
+  }
+
+  private async openDailyNote(path: string, newLeaf: NoteLeaf): Promise<void> {
+    if (!this.dailyNotes || !this.canOpenNote() || this.openingDailyNotes.has(path)) return;
+    this.openingDailyNotes.add(path);
+    try {
+      const file = await this.dailyNotes.getOrCreate(path);
+      if (this.canOpenNote()) this.openFile(file, newLeaf);
+    } catch (error: unknown) {
+      if (!this.disposed) new Notice(`Daily note could not be created: ${error instanceof Error ? error.message : String(error)}`);
+    } finally {
+      this.openingDailyNotes.delete(path);
+    }
+  }
+
+  private openNote(path: unknown, newLeaf: NoteLeaf): void {
+    if (!this.canOpenNote() || typeof path !== 'string') return;
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) { new Notice('This calendar note is no longer available.'); return; }
+    this.openFile(file, newLeaf);
+  }
+
+  private openFile(file: TFile, newLeaf: NoteLeaf): void {
     void this.app.workspace.getLeaf(newLeaf).openFile(file).catch((error: unknown) => {
       console.error('NosyCalendar: could not open note', error);
       new Notice('NosyCalendar could not open this note. See the console for details.');
